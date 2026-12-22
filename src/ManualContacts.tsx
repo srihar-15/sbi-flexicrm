@@ -1,0 +1,30 @@
+import {useEffect,useState} from 'react';
+
+type Contact={id:string;owner_id:string;contact_name:string;phone:string;status:'Interested'|'Not interested';next_callback:string|null;created_at:string;updated_at:string};
+type Props={isManager:boolean; callers:{id:string;name?:string;email:string}[]; request:<T>(action:string,payload?:Record<string,unknown>)=>Promise<T>};
+function localDate(value:string|null){if(!value)return '';const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+function when(value:string|null){return value?new Date(value).toLocaleString():''}
+function ContactForm({contact,request,onSaved,onCancel}:{contact?:Contact;request:Props['request'];onSaved:(message:string)=>Promise<void>;onCancel?:()=>void}){
+ const [name,setName]=useState(contact?.contact_name||''),[phone,setPhone]=useState(contact?.phone||''),[status,setStatus]=useState<'Interested'|'Not interested'>(contact?.status||'Interested'),[callback,setCallback]=useState(localDate(contact?.next_callback||null)),[key,setKey]=useState(()=>crypto.randomUUID()),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+ async function save(e:React.FormEvent){e.preventDefault();if(busy)return;setBusy(true);setError('');setMessage('');try{const nextCallback=callback?new Date(callback).toISOString():null;await request('saveManualContact',{id:contact?.id||key,name,phone,status,nextCallback,...(contact?{expectedUpdatedAt:contact.updated_at}:{})});if(!contact){setName('');setPhone('');setStatus('Interested');setCallback('');setKey(crypto.randomUUID());setMessage('Lead saved. You can add another lead below.')}await onSaved(contact?'Lead updated successfully.':'');}catch(e){setError(e instanceof Error?e.message:'Could not save. Retry the same details.')}finally{setBusy(false)}}
+ return <form className="contact-form" onSubmit={save}>
+ <label>Contact name <span className="subtle">(optional)</span><input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="Name"/></label>
+ <label>Phone number<input type="tel" required minLength={5} maxLength={30} value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number"/></label>
+ <fieldset><legend>Interest</legend><label><input type="radio" name={`interest-${contact?.id||'new'}`} checked={status==='Interested'} onChange={()=>setStatus('Interested')}/> Interested</label><label><input type="radio" name={`interest-${contact?.id||'new'}`} checked={status==='Not interested'} onChange={()=>setStatus('Not interested')}/> Not interested</label></fieldset>
+ <label>Follow-up date and time <span className="subtle">(optional)</span><input type="datetime-local" value={callback} onChange={e=>setCallback(e.target.value)}/></label>
+ <div className="inline-actions"><button className="primary-button" disabled={busy}>{busy?'Saving…':contact?'Save changes':'Save lead'}</button>{contact&&<button type="button" className="ghost-button" disabled={busy} onClick={onCancel}>Cancel</button>}</div>
+ {error&&<p className="form-message" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
+ </form>
+}
+export function ManualContacts({isManager,callers,request}:Props){
+ const [contacts,setContacts]=useState<Contact[]>([]),[editing,setEditing]=useState<Contact|null>(null),[error,setError]=useState(''),[message,setMessage]=useState(''),[now,setNow]=useState(Date.now());
+ async function refresh(){try{const data=await request<{contacts:Contact[]}>('listManualContacts');setContacts(data.contacts);setError('')}catch(e){setError(e instanceof Error?e.message:'Unable to load manual leads.')}}
+ useEffect(()=>{void refresh();const timer=setInterval(()=>{setNow(Date.now());void refresh()},60000);return()=>clearInterval(timer)},[]);
+ async function saved(text:string){setEditing(null);await refresh();setMessage(text)}
+ const due=contacts.filter(c=>c.next_callback&&new Date(c.next_callback).getTime()<=now);
+ return <div className="manual-contacts">
+  {!isManager&&<section className="crm-panel manual-contact-form"><div className="section-heading"><div><p className="eyebrow">Your contacts</p><h2>Add a new lead</h2><p>Save a contact and schedule a follow-up without an upload.</p></div></div><ContactForm request={request} onSaved={saved}/></section>}
+  {error&&<div className="notice error" role="alert">{error}</div>}{message&&<div className="notice success" role="status">{message}</div>}
+  <section className="crm-panel manual-contact-list"><div className="section-heading"><div><p className="eyebrow">Follow-ups</p><h2>{isManager?'Team manual leads':'My manual leads'}</h2><p>{due.length?`${due.length} follow-up${due.length===1?' is':'s are'} due.`:'No follow-ups due right now.'} Reminders appear here while you use the CRM.</p></div><button className="ghost-button" onClick={()=>void refresh()}>Refresh</button></div>{contacts.length===0?<p className="empty-list">No manual leads yet.</p>:<div className="manual-contact-rows">{contacts.map(c=><div key={c.id}><article className="manual-contact-row"><div><strong>{c.contact_name||'Unnamed contact'}</strong><a href={`tel:${c.phone.replace(/[^+0-9]/g,'')}`}>{c.phone}</a>{isManager&&<small>Telecaller: {callers.find(x=>x.id===c.owner_id)?.name||'Team member'}</small>}</div><div><span className="status-chip">{c.status}</span>{c.next_callback&&<small className={new Date(c.next_callback).getTime()<=now?'callback-due':''}>{new Date(c.next_callback).getTime()<=now?'Due: ':'Follow-up: '}{when(c.next_callback)}</small>}</div>{!isManager&&<button type="button" className="secondary-button" aria-expanded={editing?.id===c.id} onClick={()=>{setMessage('');setEditing(editing?.id===c.id?null:c)}}>{editing?.id===c.id?'Close editor':'Edit / reschedule'}</button>}</article>{editing?.id===c.id&&<div className="inline-contact-editor"><h3>Edit {c.contact_name||c.phone}</h3><p>Change the details below and select Save changes.</p><ContactForm key={c.id} contact={editing} request={request} onSaved={saved} onCancel={()=>setEditing(null)}/></div>}</div>)}</div>}</section>
+ </div>
+}
